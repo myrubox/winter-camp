@@ -76,7 +76,7 @@ const FIRE_BRIGHTNESS = 1;
     return 2.5 * mix(f * gradient(k), (f - 1) * gradient(k + 1),
       f ** 3 * (f * (6 * f - 15) + 10));
   }
-  let forest, skyline, flap, mug;
+  let forest, skyline, skyMask, flap, mug;
   let gustAt = time + 9, nextStar = time + 90 + Math.random() * 150, star;
   const dust = [];
   function gust(x) {
@@ -394,6 +394,9 @@ const FIRE_BRIGHTNESS = 1;
     if (!star) return;
     const s = star, age = time - s.start;
     if (age > s.life + 3.2) { star = null; return; }
+    // Ограничиваем и сами знаки, и ореол ядра видимой частью неба.
+    ctx.save();
+    ctx.clip(skyMask);
     const progress = age / s.life;
     function trace(u, spread, alpha, head = false) {
       if (u < 0 || u > 1 || alpha < .01) return;
@@ -414,7 +417,7 @@ const FIRE_BRIGHTNESS = 1;
       if (lag >= 0) trace(u,drift*lag*1.6,.64*sparkle*clamp(1-lag/3.2)**1.5);
     }
     trace(progress,0,1,true);
-    ctx.globalAlpha = 1;
+    ctx.restore();
   }
 
   function vapour(x,y,h,delay,ink) {
@@ -729,6 +732,7 @@ const FIRE_BRIGHTNESS = 1;
       ridge+=.006*wave(u*114,18)+.012*wave(u*46,23);
       ridge=max(ridge,peakY+abs(u-summit)*.98);
       if(ridge>.56)continue;
+      skyline[x]=Math.floor(ridge*H);
       for(let y=Math.ceil(ridge*rows);y<rows*.57;y++){
         const level=y/rows, d=level-ridge, drop=level-peakY;
         const grain=noise(x,y);
@@ -946,6 +950,12 @@ const FIRE_BRIGHTNESS = 1;
       t.right=max(t.right,round(x*dx)+2*size);
       t.tips.set(y,x);
     });
+    // Общая граница гор и деревьев также используется при нажатии на небо.
+    skyMask = new Path2D();
+    for (let x=0; x<cols; x++) {
+      const left = round(x*dx);
+      skyMask.rect(left, 0, round((x+1)*dx)-left, floor(skyline[x]));
+    }
     forest=forest.filter(t=>t.tips.size);
     for(const t of forest){
       const cache=t.cache=buffer(t.right-t.left,Math.ceil(t.stop*dy)+size-t.upper);
