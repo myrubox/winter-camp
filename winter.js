@@ -88,6 +88,30 @@ const FIRE_BRIGHTNESS = 1;
       + .17 * perlin(t * .57 - x, 17) + .52 * gust(x + delay / 2.6);
   }
 
+  let treeAt;
+  function shakeTree(x,y) {
+    // Берём ближайшую видимую ветку, в том числе в просветах между знаками.
+    let hit, distance=Infinity;
+    for(let j=max(0,round(y)-2);j<=min(rows-1,round(y)+2);j++){
+      for(let i=max(0,round(x)-3);i<=min(cols-1,round(x)+3);i++){
+        const tree=treeAt[j*cols+i];
+        const d=hypot((x-i)*dx,(y-j)*dy);
+        if(tree && d<distance){hit=tree;distance=d;}
+      }
+    }
+    if(!hit)return false;
+    hit.shaken=time;
+    const count=round(32+hit.depth*80);
+    for(let i=0;i<count;i++){
+      const index=hit.snowCells[floor(Math.random()*hit.snowCells.length)];
+      dust.push({x:index%cols+Math.random(),y:floor(index/cols)+.5,
+        age:-Math.random()*.38,v:Math.random(),manual:true});
+    }
+    if(dust.length>420)dust.splice(0,dust.length-420);
+    activeUntil=max(activeUntil,time+2.2);
+    return true;
+  }
+
   function branches(dt) {
     if (time > gustAt + 7) gustAt = time + 14 + Math.random() * 32;
     for (const tree of forest) {
@@ -96,8 +120,10 @@ const FIRE_BRIGHTNESS = 1;
       const wind = breeze(x, .26 + tree.phase * .29);
       const bend = dx * (.13 + depth * .78) * tree.amp *
         (wind + .56 * perlin(time * tree.freq + tree.phase, seed));
+      const age = time - tree.shaken;
+      const shake = age>2 ? 0 : dx * (2.5+depth*2.7) * sin(22*age) * exp(-3.3*age);
       for (const [, a, b, weight] of strips) {
-        const offset = bend * weight;
+        const offset = bend * weight + shake * Math.sqrt(weight);
         // Дробную часть смещения выбираем в координатах текстуры.
         const pixel = floor(offset), fraction = offset - pixel;
         ctx.drawImage(cache.canvas, 1 - fraction, a, cache.canvas.width - 2, b - a,
@@ -113,12 +139,15 @@ const FIRE_BRIGHTNESS = 1;
     for (let i = dust.length - 1; i >= 0; i--) {
       const p = dust[i];
       p.age += dt;
+      if (p.age < 0) continue;
       if (p.age > 1.65) { dust.splice(i, 1); continue; }
-      p.y += dt * (2 + 5 * p.v + 4 * p.age);
+      p.y += dt * (p.manual ? 3 + 7*p.v + 11*p.age : 2 + 5*p.v + 4*p.age);
       p.x += dt * (3 * breeze(p.x / cols, .1) + 4 * p.v - 1);
-      ctx.globalAlpha = .68 * sin(PI * p.age / 1.65);
-      ctx.fillStyle = '#bcdfff';
-      ctx.fillText(p.v > .8 ? '*' : '.', p.x * dx, p.y * dy);
+      ctx.globalAlpha = p.manual ? clamp(p.age*8)*clamp((1.65-p.age)*1.25)
+        : .68*sin(PI*p.age/1.65);
+      ctx.fillStyle = p.manual ? '#eefaff' : '#bcdfff';
+      const glyph=p.manual ? pick('..++**',p.v) : p.v>.8 ? '*' : '.';
+      ctx.fillText(glyph,p.x*dx,p.y*dy);
     }
     ctx.globalAlpha = 1;
   }
@@ -148,19 +177,27 @@ const FIRE_BRIGHTNESS = 1;
     const u = (event.clientX-box.left)/box.width, v = (event.clientY-box.top)/box.height;
     const x = u*cols - .5, y = v*rows - .5;
     const t = clamp(1 - (tent.ty-y)/tent.h);
-    if (y >= tent.ty-tent.h-1 && y <= tent.ty+2 &&
+    const flameRow = base-round(y);
+    const flameCol = round(x)-cx+glowWidth;
+    const onFlame = flameCol>=0 && flameCol<stride && heatMap[flameRow*stride+flameCol]>0;
+    const onTree = treeAt[round(y)*cols+round(x)];
+    if (guitarHit(u,v)) {
+      strumAt=time;
+      activeUntil=max(activeUntil,time+1.8);
+    } else if (y >= tent.ty-tent.h-1 && y <= tent.ty+2 &&
         x >= tent.tx-tent.back-tent.front*t-2 && x <= tent.tx+tent.front*t+2) {
       lamp = !lamp;
       // Меняется только кэш пейзажа, время и положение снежинок сохраняются.
       landscape();
-    } else if (abs(x-cx) < fireW*1.25 && y > base-1.42*fireH && y < base+.3*fireH) {
+    } else if (onFlame || (!onTree && abs(x-cx)<fireW*1.25 && y>base-1.3*fireH && y<base+.3*fireH)) {
       puffAt = time;
       puffSide = x > cx ? -1 : 1;
       activeUntil = max(activeUntil,time+2.6);
-    } else if (v < .48 && v*H < skyline[floor(u*cols)]) {
+    } else if (!shakeTree(x,y)) {
+      if (v>=.48 || v*H>=skyline[floor(u*cols)]) return;
       launch(u,v);
       activeUntil = max(activeUntil,time+5);
-    } else return;
+    }
     if (!frame) resume();
   });
 
@@ -177,18 +214,18 @@ const FIRE_BRIGHTNESS = 1;
   ];
   function squirrel() {
     if (reduced.matches || time < runAt) return;
-    const duration = 7.6 - portrait*2.7;
+    const duration = 3.25 - portrait*1.35;
     const progress = (time-runAt)/duration;
     if (progress >= 1) {
       runAt = time + 23 + Math.random()*39;
       return;
     }
     const unit = min(dy*.79,W*.017);
-    const step = (time-runAt)*2*PI*2.45;
+    const step = (time-runAt)*4.85*2*PI;
     const leap = .5-.5*cos(step);
-    const x = W+unit - progress*(W+14*unit);
+    const x = W+unit - progress*(W+14*unit) + .48*unit*sin(step);
     const ground = H*.969 + unit*.34*sin(progress*12);
-    const y = ground - (8.5+leap)*unit;
+    const y = ground - (8.5+1.32*leap)*unit;
     ctx.save();
     ctx.font = font(unit*1.05);
     const heat = bell((x-W*.5)/(.28*W),0);
@@ -221,7 +258,7 @@ const FIRE_BRIGHTNESS = 1;
     ctx.fillStyle='#db8245';
     for(const dir of [-1,1]){
       const root=dir<0?5:10;
-      const stretch=dir*(3.6*leap-1.25);
+      const stretch=dir*(4.5*leap-1.55);
       ctx.fillText(dir<0?'/':'\\',x+(root+stretch*.5)*unit*.61,y+7.75*unit);
       ctx.fillText('#',x+(root+stretch)*unit*.61,y+8.45*unit);
     }
@@ -278,6 +315,123 @@ const FIRE_BRIGHTNESS = 1;
     if (mug) vapour(mug.x,mug.y,5.2,.45,'#d7eaff');
     vapour(cx+.5,base-fireH*.74,fireH*.88,.87,'#a4a4b2');
   }
+  // У каждого предмета своя локальная сетка, чтобы сохранить мелкие детали
+  // при повороте и на узкой поляне.
+  let guitar, toolsLayer, strumAt = -10;
+  function guitarHit(u,v) {
+    const {x,y,angle,unit} = guitar;
+    const px=u*W-x, py=v*H-y;
+    const across=(cos(angle)*px+sin(angle)*py)/unit;
+    const up=(sin(angle)*px-cos(angle)*py)/unit;
+    return up>-1 && up<25 && abs(across)<(up<12 ? 6 : 2.4);
+  }
+
+  function equipment() {
+    const p = portrait;
+    const unit = min(H*.0101,W*.015);
+    guitar = {x:W*(.737+.085*p), y:H*(.892-.027*p),
+      angle:.28-.08*p, unit};
+    const left=round(W*.035), top=round(H*.49);
+    const g=buffer(W-left,round(.44*H));
+    toolsLayer={g,left,top};
+    g.translate(-left,-top);
+    type(g);
+    // Цвет промежутков гасит рисунок снега под предметом.
+    function mark(x,y,ch,color,bg) {
+      g.fillStyle=bg;
+      g.fillRect((x-.33)*16,(y-.51)*16,10.56,16.32);
+      g.fillStyle=color;
+      g.fillText(ch,16*x,16*y);
+    }
+    function start(x,y,scale,angle) {
+      g.save();
+      g.translate(x,y);
+      g.rotate(angle);
+      g.font=font(16);
+      g.scale(scale/16,scale/16);
+    }
+    const bark='#361d19', steel='#152536';
+    // Топор на левом бревне, рукоять уходит вверх вправо.
+    const ax=W*(.336-.183*p), ay=H*(.745-.052*p);
+    start(ax,ay,min(H*.011,W*.016),-.69+.33*p);
+    for(let i=0;i<19;i++){
+      const bend=.42*sin(i*.27);
+      mark(i*.6,bend-2.7,'#',i>15?'#ffbf6a':'#d18a48',bark);
+      mark(i*.6,bend-1.8,'%',i>15?'#9b5325':'#965128',bark);
+    }
+    const metal=['   ######','   %@@@%#','  /%##%#\\',' /%####%#\\','/+******++\\'];
+    metal.forEach((row,j)=>[...row].forEach((ch,i)=>{
+      if(ch!==' ') mark((i-5)*.6,j-4.1,ch,
+        j===4?'#ffe4ae':i>6?'#aed0df':'#6585a1',steel);
+    }));
+    g.restore();
+
+    // Ручная пила лежит на снегу перед левым бревном.
+    start(W*(.196-.127*p),H*(.855-.035*p),min(.011*H,.013*W),.12);
+    for(let i=0;i<27;i++){
+      const x=i*.6;
+      mark(x,2.1,':','#142235','#060e1d');
+      if(i<14)mark(x,-1,'%', '#8298ae',steel);
+      mark(x,0,i%5?'#':'%',i>15?'#dbc29c':'#a2bbcc',steel);
+      mark(x,.95,i%2?'/':'\\','#c1ccce',steel);
+    }
+    [' +#######','/#%   @#','|#   ##','\\%####/','  ###'].forEach((row,j)=>{
+      [...row].forEach((ch,i)=>{
+        if(ch!==' ')mark((i-7)*.6,j-2,ch,j<2?'#eea658':'#b16635',bark);
+      });
+    });
+    g.restore();
+
+    // Акустическая гитара. Высота отсчитывается от основания корпуса.
+    start(guitar.x,guitar.y,unit,guitar.angle);
+    for(let j=0;j<=23;j++){
+      const width=[2,5,7,8,8,7,5,4,5,6,6,5,3][j] ?? (j<21?1:2);
+      for(let i=-width;i<=width;i++){
+        const edge=abs(i)===width;
+        let ch=edge?'#':pick('%#:+',noise(i,j));
+        let ink=edge?(i<0?'#ffd18a':'#a86438'):i<0?'#e99c4e':'#c37737';
+        let bg='#613014';
+        if(j>=13){
+          ch=j>=21?'%':j%2?'|':'#';
+          ink=j>=21?'#d48c50':'#a86437';
+          bg='#22181a';
+        }
+        const ring=hypot(i*.6,j-8);
+        if(ring<2.1){
+          ch=ring>1.45?'*':' ';
+          ink='#ffcb74';
+          bg='#120d14';
+        }
+        if(j===3 && abs(i)<5){ ch='#'; ink='#381a15';bg='#241513'; }
+        mark(i*.6,-j,ch,ink,bg);
+      }
+      if(j>=21)for(const d of [-1,1])mark(d*1.86,-j,'+','#dfded0',steel);
+    }
+    g.restore();
+  }
+
+  function drawEquipment() {
+    const {g,left,top}=toolsLayer;
+    ctx.drawImage(g.canvas,left,top);
+    const {x,y,angle,unit}=guitar;
+    const elapsed=time-strumAt;
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.rotate(angle);
+    ctx.font=font(16);
+    ctx.scale(unit/16,unit/16);
+    for(let k=0;k<3;k++){
+      const strength=exp(-3.1*max(0,elapsed-.05*k));
+      const swing=elapsed>.05*k ? strength*sin((elapsed-.05*k)*(43+4*k)) : 0;
+      ctx.fillStyle=elapsed>.05*k && strength>.12?'#fff5b9':'#dbbf87';
+      for(let j=4;j<=21;j++){
+        const offset=(k-1)*.52+1.6*swing*sin(PI*(j-3)/18);
+        ctx.fillText('|',16*offset,-16*j);
+      }
+    }
+    ctx.restore();
+  }
+
   function campsite(put, backdrop, lighting) {
     const p = portrait;
     const tx = round(cx - (.233 + .063*p)*cols);
@@ -369,7 +523,7 @@ const FIRE_BRIGHTNESS = 1;
         draw(end+i,ey+j,d>.96?'#':d<.46?'@':d<.7?'%':'@',scale([185,113,61],b),scale([255,159,68],b));
       }
       if(side>0&&length>=4){
-        const mx=x+round(length*.36),my=round(y+slope*(mx-x))-r;
+        const mx=x-round(length*.55),my=round(y+slope*(mx-x))-r;
         draw(mx,my-1,'@',[216,232,245],[229,192,142]);
         draw(mx+1,my-1,'#',[162,180,215],[175,128,85]);
         draw(mx+2,my-1,'@',snow,[243,177,107]);
@@ -625,14 +779,20 @@ const FIRE_BRIGHTNESS = 1;
     paper.drawImage(layer.canvas, x0 - left, y0 - top);
     clearSky = { paper, left, top };
     campsite(put,still,layer);
+    treeAt = new Array(cols*rows);
     for(const t of forest){
+      t.shaken=-10;
+      t.snowCells=[];
       t.left=W; t.right=0;
       t.upper=max(0,floor(t.top*dy)-size);
-      t.stop=min(t.top+t.height,rows*.52);
+      t.stop=min(t.top+t.height,max(rows*.52,t.top+.78*t.height));
     }
     cells.forEach(({tree:t},i)=>{
       if(!t)return;
       const x=i%cols,y=floor(i/cols);
+      treeAt[i]=t;
+      t.snowCells.push(i);
+      if(!t.tips.size)t.stop=max(t.stop,y+1);
       skyline[x]=min(skyline[x],y*dy);
       if(y>=t.stop)return;
       t.left=min(t.left,floor(x*dx)-size);
@@ -915,6 +1075,7 @@ const FIRE_BRIGHTNESS = 1;
     still = buffer(W, H);
     type(ctx);
     landscape();
+    equipment();
     camp();
     fireInk();
     snowfall(flakes);
@@ -953,6 +1114,7 @@ const FIRE_BRIGHTNESS = 1;
     shootingStar();
     branches(dt);
     details();
+    drawEquipment();
     snow(dt, false);
     flames(time, flare, puff);
     embers(dt, sparkWind, flare + 1.8*puff);
