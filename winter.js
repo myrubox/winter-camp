@@ -153,7 +153,130 @@ const FIRE_BRIGHTNESS = 1;
   }
 
   let lamp = true, tent, puffAt = -10, puffSide = 1, activeUntil = -1;
-  let runAt = time + 3;
+  // Общие часы пробежки. При ускорении фаза шага и положение непрерывны.
+  let runner = null, nextAnimal = time + 3, crossings = 0;
+  let caughtPointer = null;
+  function startle(event) {
+    if (!runner || dirty || reduced.matches) return false;
+    const rect = screen.getBoundingClientRect();
+    const x = (event.clientX - rect.left) * W/rect.width;
+    const y = (event.clientY - rect.top) * H/rect.height;
+    const pad = (event.pointerType === 'touch' ? 16 : 6) * W/rect.width;
+    const {left, top, width, height} = runner;
+    if (x < left-pad || x > left+width+pad || y < top-pad || y > top+height+pad) return false;
+    runner.speed = min(2.35, runner.speed + .85);
+    return true;
+  }
+  screen.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    caughtPointer = startle(event) ? event.pointerId : null;
+  });
+  screen.addEventListener('pointercancel', () => { caughtPointer=null; });
+
+  function wildlife(dt) {
+    if (reduced.matches) {
+      runner = null;
+      return;
+    }
+    if (time < nextAnimal) return;
+    if (!runner) runner = {hare: crossings%2 === 1, elapsed:0, speed:1};
+    const duration = runner.hare ? 4.35-portrait*1.65 : 3.25-portrait*1.35;
+    runner.elapsed += dt * runner.speed;
+    const progress = runner.elapsed / duration;
+    if (progress >= 1) {
+      crossings++;
+      nextAnimal = time + (crossings===1 ? 2.4 : 11+Math.random()*18);
+      runner = null;
+      return;
+    }
+    if (runner.hare) hare(progress,duration);
+    else squirrel(progress);
+  }
+
+  const winterCoat = [
+    '              /##\\ ',
+    '            /#%@@#\\',
+    '    /######%@@@###*',
+    '   /%@@@@@@@@###++ ',
+    ' **#%@@@@@@%##/    ',
+    '  +#%%@@%##+/      ',
+    '    \\#%#*++        '
+  ];
+  function hare(progress,duration) {
+    const unit = min(dy*.73,W*.015);
+    const hops = round(duration*2.15);
+    const step = progress*hops;
+    const phase = step-floor(step);
+    // В начале цикла лапы собраны. По снегу заяц не скользит.
+    const air = clamp((phase-.13)/.8);
+    const lift = 4*air*(1-air);
+    const distance = (floor(step)+air)/hops;
+    const x = -14*unit + (W+17*unit)*distance;
+    const ground = H*.976+unit*.25*sin(12*progress);
+    const y = ground-unit*(7.6+lift*(4.4+.55*sin(phase*PI+floor(step)*2.1)));
+    const stretch = .56+.09*lift;
+    runner.left=x-unit; runner.top=y-5*unit;
+    runner.width=15*unit; runner.height=14*unit;
+    ctx.save();
+    ctx.font=font(unit*1.07);
+    ctx.fillStyle='#06101e';
+    ctx.globalAlpha=1-.6*lift;
+    for(let i=0;i<14;i++) ctx.fillText('#',x+(1+i*.58)*unit,ground+.1*unit);
+    ctx.globalAlpha=1;
+    const warm=bell((x+5*unit-W*.5)/(.26*W),0);
+    const silver=rgb(blend([183,211,235],[255,226,177],warm*.82));
+    const shade=rgb(blend([91,131,171],[185,134,91],warm*.78));
+    function spot(col,row,ch,ink) {
+      const px=x+col*unit, py=y+row*unit;
+      ctx.fillStyle='#0c192a';
+      ctx.fillRect(px-.35*unit,py-.53*unit,.7*unit,1.06*unit);
+      ctx.fillStyle=ink;
+      ctx.fillText(ch,px,py);
+    }
+    // Уши отклоняются назад в полёте и распрямляются при посадке.
+    for(const ear of [0,1]){
+      for(let j=1;j<=5;j++){
+        const lean=.2+.31*(1-ear)+.44*lift+.06*sin(phase*PI*2);
+        const col=(14+ear*2)*stretch-j*lean;
+        const row=1-j*(1-.28*lift);
+        spot(col,row,j===5?'*':'\\',j===5?'#7594af':silver);
+        if(j<5)spot(col+.48,row,'|',shade);
+      }
+    }
+    winterCoat.forEach((line,j)=>{
+      for(let i=0;i<line.length;i++){
+        const c=line[i];
+        if(c===' ') continue;
+        const eye=j===1 && i===16;
+        const color=eye?'#080b10':c==='*'||c==='@'?'#f4faff':j>=5||c==='%'?shade:silver;
+        spot(i*stretch,j+(i<11 ? lift*.48 : 0),eye?'@':c,color);
+        if (eye) {
+          ctx.fillStyle='#ffedab';
+          ctx.fillText('.',x+i*stretch*unit,y+(j-.32)*unit);
+        }
+      }
+    });
+    // Согнутая лапа состоит из двух отрезков. У длинного толчка
+    // добавляются промежуточные знаки, чтобы контур не разрывался.
+    function leg(x0,y0,x1,y1,x2,y2,ink) {
+      function segment(ax,ay,bx,by){
+        const steps=Math.ceil(hypot(bx-ax,by-ay)/.55);
+        for(let i=0;i<steps;i++){
+          spot(mix(ax,bx,i/steps),mix(ay,by,i/steps),bx<ax?'/':'\\',ink);
+        }
+      }
+      segment(x0,y0,x1,y1);
+      segment(x1,y1,x2,y2);
+      spot(x2,y2,'#',silver);
+      spot(x2+.54,y2,'+',silver);
+    }
+    const push=lift*(1-air)*1.69, reach=lift*air*2.22;
+    leg(3.9,5.6,2.7-2*push,7-.7*lift,5-6.1*push,7.6-lift,shade);
+    leg(7.5,4.7,7.2+reach,6.25,8.2+2.7*reach,7.6-lift,shade);
+    ctx.restore();
+  }
+
+
 
   function launch(x, y) {
     const r = Math.random;
@@ -173,6 +296,11 @@ const FIRE_BRIGHTNESS = 1;
 
   screen.addEventListener('click', event => {
     if (!tent || dirty) return;
+    if (caughtPointer !== null) {
+      caughtPointer = null;
+      return;
+    }
+    if (startle(event)) return;
     const box = screen.getBoundingClientRect();
     const u = (event.clientX-box.left)/box.width, v = (event.clientY-box.top)/box.height;
     const x = u*cols - .5, y = v*rows - .5;
@@ -192,6 +320,7 @@ const FIRE_BRIGHTNESS = 1;
     } else if (onFlame || (!onTree && abs(x-cx)<fireW*1.25 && y>base-1.3*fireH && y<base+.3*fireH)) {
       puffAt = time;
       puffSide = x > cx ? -1 : 1;
+      scatter(1);
       activeUntil = max(activeUntil,time+2.6);
     } else if (!shakeTree(x,y)) {
       if (v>=.48 || v*H>=skyline[floor(u*cols)]) return;
@@ -212,20 +341,15 @@ const FIRE_BRIGHTNESS = 1;
     '   +***%%#@@%#     ',
     '     :*++*##/      '
   ];
-  function squirrel() {
-    if (reduced.matches || time < runAt) return;
-    const duration = 3.25 - portrait*1.35;
-    const progress = (time-runAt)/duration;
-    if (progress >= 1) {
-      runAt = time + 23 + Math.random()*39;
-      return;
-    }
+  function squirrel(progress) {
     const unit = min(dy*.79,W*.017);
-    const step = (time-runAt)*4.85*2*PI;
+    const step = runner.elapsed*4.85*2*PI;
     const leap = .5-.5*cos(step);
     const x = W+unit - progress*(W+14*unit) + .48*unit*sin(step);
     const ground = H*.969 + unit*.34*sin(progress*12);
     const y = ground - (8.5+1.32*leap)*unit;
+    runner.left=x-unit; runner.top=y-unit;
+    runner.width=14*unit; runner.height=11*unit;
     ctx.save();
     ctx.font = font(unit*1.05);
     const heat = bell((x-W*.5)/(.28*W),0);
@@ -586,18 +710,41 @@ const FIRE_BRIGHTNESS = 1;
       }
     }
 
-    // Дальний заснеженный хребет в просвете за линией леса.
-    for (let x = 0; x < cols; x++) {
-      const u = (x - cx) / min(cols, H / dx * 1.65);
-      const peak = .313 + min(abs(u + .092) * 1.14, .061 + abs(u - .031) * .82,
-        .025 + abs(u - .154) * .95, .064 + abs(u + .21) * .9);
-      const ridge = (peak + wave(u * 37, 5) * .011 + wave(u * 105, 4) * .006) * rows;
-      for (let y = Math.ceil(ridge); y < rows * .57; y++) {
-        const d = (y - ridge) / rows;
-        const n = noise(x, y);
-        const rock = wave((u + y / rows * .64) * 65, 7) + .4 * wave(u * 120, 9);
-        const s = clamp((.62 + rock * .61 + n * .23) * exp(-d * 18));
-        put(x, y, pick('..::+/\\#', s * .85 + n * .21), blend([27, 53, 89], [94, 144, 196], s * .84));
+    // Снежные гребни и затенённые кулуары. Координаты вершин заданы
+    // относительно просвета между елями, чтобы сохранить их и на телефоне.
+    const spanX = min(cols,1.79*H/dx) * (1+.43*portrait);
+    const peaks = [
+      [-.22,.287,1.05,1.24],[-.145,.243,1.36,1.14],
+      [-.075,.14,1.57,1.86-.48*portrait],[-.022,.249,1.6,1.09],
+      [.044,.269,1.45,1.5],[.09,.231,1.66,1.1],
+      [.163,.281,1.35,1.21],[.217,.206,1.54,1.75]
+    ];
+    for (let x=0;x<cols;x++) {
+      const u=(x-cx)/spanX;
+      let ridge=1, summit, peakY;
+      for(const [center,alt,left,right] of peaks){
+        const edge=alt+abs(u-center)*(u<center?left:right);
+        if(edge<ridge){ridge=edge; summit=center; peakY=alt;}
+      }
+      ridge+=.006*wave(u*114,18)+.012*wave(u*46,23);
+      ridge=max(ridge,peakY+abs(u-summit)*.98);
+      if(ridge>.56)continue;
+      for(let y=Math.ceil(ridge*rows);y<rows*.57;y++){
+        const level=y/rows, d=level-ridge, drop=level-peakY;
+        const grain=noise(x,y);
+        const spine=summit-.12*drop+.006*wave(level*34,8);
+        const lit=u>spine;
+        const fault=u+(lit?-.39:.47)*drop+.003*wave(47*level,19);
+        const folds=.64*wave(fault*93,7)+.36*wave(fault*163,16);
+        const cap=clamp(1.17-drop*5.65+.78*folds+.29*grain);
+        const edge=exp(-d*110);
+        const tone=clamp((lit?.49:.11)+.4*folds+.21*grain+.38*edge);
+        const ice=clamp(cap*tone+.18*edge+.41*exp(-drop*15)+portrait*.14*cap);
+        const stone=blend([14,31,57],[51,85,127],tone);
+        const color=blend(stone,[149,198,235],ice);
+        const sign=ice>.58 ? pick('*/%+#',grain) :
+          grain<.39 && tone>.22 ? (lit?'\\':'/') : pick('..::+#%',tone*.72+grain*.29);
+        put(x,y,sign,blend(color,[34,58,87],clamp((level-.32)*4)));
       }
     }
 
@@ -969,6 +1116,46 @@ const FIRE_BRIGHTNESS = 1;
     });
   }
 
+  // Короткий веер у самых углей, отдельно от лёгких искр над пламенем.
+  const spray = [];
+  function scatter(strength) {
+    const r=Math.random;
+    const count=round(64*strength);
+    for(let i=0;i<count;i++){
+      const side=r()<.5?-1:1;
+      const speed=.72+r()*2.2;
+      spray.push({
+        x:side*(.2+.88*r()), y:-.195+.11*r(), age:-r()*.21,
+        vx:side*speed+.12*puffSide, vy:.39+1.11*r(), life:.35+.64*r(),
+        hot:.62+.38*r(), drag:.7+r()
+      });
+    }
+    if(spray.length>180)spray.splice(0,spray.length-180);
+  }
+
+  function coalSparks(dt) {
+    ctx.save();
+    ctx.globalCompositeOperation='lighter';
+    for(let i=spray.length-1;i>=0;i--){
+      const s=spray[i];
+      s.age+=dt;
+      if(s.age<0)continue;
+      const a=s.age/s.life;
+      if(a>=1 || s.y<-.24){spray.splice(i,1);continue;}
+      s.vx*=exp(-s.drag*dt);
+      s.x+=s.vx*dt;
+      s.vy-=dt*2.05;
+      s.y+=s.vy*dt;
+      const x=(cx+.5+s.x*fireW)*dx, y=(base+.5-s.y*fireH)*dy;
+      const hot=s.hot*(1-a);
+      ctx.globalAlpha=clamp(hot*2.7);
+      ctx.drawImage(aura.canvas,x-1.6*size,y-1.6*size,3.2*size,3.2*size);
+      ctx.fillStyle=ramp[round(52*hot)];
+      ctx.fillText(hot>.71?'*':hot>.4?'+':'.',x,y);
+    }
+    ctx.restore();
+  }
+
   function embers(dt, wind, flare, warmup = false) {
     sparkIn -= dt;
     while (sparkIn <= 0) {
@@ -1102,6 +1289,7 @@ const FIRE_BRIGHTNESS = 1;
     time += dt;
     if (time - flashAt > 1.7) flashAt = time + 2.8 + Math.random() * 7;
     const age = time - flashAt;
+    if (age >= 0 && age < dt) scatter(.43);
     const flare = exp(-((age / (age < 0 ? .162 : .48)) ** 2));
     const elapsed = time - puffAt;
     const puff = (1 - exp(-elapsed * 17)) * exp(-elapsed * elapsed * 1.65);
@@ -1118,7 +1306,8 @@ const FIRE_BRIGHTNESS = 1;
     snow(dt, false);
     flames(time, flare, puff);
     embers(dt, sparkWind, flare + 1.8*puff);
-    squirrel();
+    coalSparks(dt);
+    wildlife(dt);
     snow(dt, true);
     if (!reduced.matches || time < activeUntil) frame = requestAnimationFrame(draw);
   }
