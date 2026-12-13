@@ -123,29 +123,128 @@ const FIRE_BRIGHTNESS = 1;
     ctx.globalAlpha = 1;
   }
 
-  function shootingStar() {
+  let lamp = true, tent, puffAt = -10, puffSide = 1, activeUntil = -1;
+  let runAt = time + 3;
+
+  function launch(x, y) {
     const r = Math.random;
-    if (time >= nextStar) {
-      star = {start:time, life:1.5 + 1.5*r(), right:r() < .5,
-        y:.018 + .052*r(), slope:.16 + .095*r(), arc:.035*r(),
-        specks:Array.from({length:54}, () => [r(), r()-.5, r()])};
-      nextStar = time + 90 + 150*r();
+    const manual = x !== undefined;
+    const right = manual ? x < .5 : r() < .5;
+    const origin = manual ? x : right ? .13 : .87;
+    const startY = manual ? y : .018 + .052*r();
+    star = {
+      start:time, life:manual ? 1.65 : 1.5 + 1.5*r(), manual,
+      x:origin, travel:(right ? .87 : .13) - origin, y:startY,
+      slope:manual ? clamp(.28 - startY, -.18, .16) : .16 + .095*r(),
+      arc:.035*r(),
+      specks:Array.from({length:54}, () => [r(), r()-.5, r()])
+    };
+    nextStar = time + 90 + 150*r();
+  }
+
+  screen.addEventListener('click', event => {
+    if (!tent || dirty) return;
+    const box = screen.getBoundingClientRect();
+    const u = (event.clientX-box.left)/box.width, v = (event.clientY-box.top)/box.height;
+    const x = u*cols - .5, y = v*rows - .5;
+    const t = clamp(1 - (tent.ty-y)/tent.h);
+    if (y >= tent.ty-tent.h-1 && y <= tent.ty+2 &&
+        x >= tent.tx-tent.back-tent.front*t-2 && x <= tent.tx+tent.front*t+2) {
+      lamp = !lamp;
+      // Меняется только кэш пейзажа, время и положение снежинок сохраняются.
+      landscape();
+    } else if (abs(x-cx) < fireW*1.25 && y > base-1.42*fireH && y < base+.3*fireH) {
+      puffAt = time;
+      puffSide = x > cx ? -1 : 1;
+      activeUntil = max(activeUntil,time+2.6);
+    } else if (v < .48 && v*H < skyline[floor(u*cols)]) {
+      launch(u,v);
+      activeUntil = max(activeUntil,time+5);
+    } else return;
+    if (!frame) resume();
+  });
+
+  // Бег в два такта: лапы подбираются под живот и вытягиваются в прыжке.
+  const fur = [
+    '            +####+ ',
+    '           /%@@@%#\\',
+    '   /|      ##+*#%@@%',
+    '  /##       : :#%@@#',
+    ' +@%##   +##+ /%@%/',
+    '.#**%####%@@%#%@/  ',
+    '   +***%%#@@%#     ',
+    '     :*++*##/      '
+  ];
+  function squirrel() {
+    if (reduced.matches || time < runAt) return;
+    const duration = 7.6 - portrait*2.7;
+    const progress = (time-runAt)/duration;
+    if (progress >= 1) {
+      runAt = time + 23 + Math.random()*39;
+      return;
     }
+    const unit = min(dy*.79,W*.017);
+    const step = (time-runAt)*2*PI*2.45;
+    const leap = .5-.5*cos(step);
+    const x = W+unit - progress*(W+14*unit);
+    const ground = H*.969 + unit*.34*sin(progress*12);
+    const y = ground - (8.5+leap)*unit;
+    ctx.save();
+    ctx.font = font(unit*1.05);
+    const heat = bell((x-W*.5)/(.28*W),0);
+    const coat = ['#9a4e2e','#cb6934','#e9984a','#ffd79c','#ffedcd'];
+    ctx.fillStyle = '#010918';
+    for(let i=0;i<14;i++) ctx.fillText('#',x+i*unit*.61,ground+.22*unit);
+    // Тёмный фон только в занятых ячейках прячет светлые знаки снега.
+    for (let j=0;j<fur.length;j++) {
+      for (let i=0;i<fur[j].length;i++) {
+        if (fur[j][i]===' ') continue;
+        const swing = tailSwing(i,j);
+        ctx.fillRect(x+(i*.61+swing-.35)*unit,y+(j+swing*.55-.55)*unit,.72*unit,1.1*unit);
+      }
+    }
+    function tailSwing(i,j) {
+      return (i>=13 || (j<4 && i>8)) ? (6-j)*.12*sin(step-.9) : 0;
+    }
+    for(let j=0;j<fur.length;j++){
+      for(let i=0;i<fur[j].length;i++){
+        const ch = fur[j][i];
+        if(ch===' ') continue;
+        const swing = tailSwing(i,j);
+        const eye = j===4 && i===2;
+        const tone = eye ? 4 : ch==='*' ? 3 : ch==='@' ? 1 : ch==='+' || ch==='/' ? 2 : 0;
+        ctx.fillStyle = coat[tone];
+        ctx.globalAlpha = min(1,.84+heat*.15+(tone>1?.15:0));
+        ctx.fillText(eye ? '*' : ch,x+(i*.61+swing)*unit,y+(j+swing*.55)*unit);
+      }
+    }
+    ctx.fillStyle='#db8245';
+    for(const dir of [-1,1]){
+      const root=dir<0?5:10;
+      const stretch=dir*(3.6*leap-1.25);
+      ctx.fillText(dir<0?'/':'\\',x+(root+stretch*.5)*unit*.61,y+7.75*unit);
+      ctx.fillText('#',x+(root+stretch)*unit*.61,y+8.45*unit);
+    }
+    ctx.restore();
+  }
+
+  function shootingStar() {
+    if (time >= nextStar) launch();
     if (!star) return;
     const s = star, age = time - s.start;
     if (age > s.life + 3.2) { star = null; return; }
     const progress = age / s.life;
     function trace(u, spread, alpha, head = false) {
       if (u < 0 || u > 1 || alpha < .01) return;
-      const x = W * (.5 + (s.right ? 1 : -1) * (u - .5) * .74);
+      const x = W * (s.x + s.travel*u);
       const y = H * (s.y + s.slope*u + s.arc*u*u) + spread*dy;
       const column = floor(x/dx);
       const limit = min(skyline[column], skyline[column-1] ?? H, skyline[column+1] ?? H);
-      ctx.globalAlpha = clamp(alpha * min(1,u*7,(1-u)*7) * clamp((limit-y)/size - .7));
+      ctx.globalAlpha = clamp(alpha * min(1,s.manual ? 1 : u*7,(1-u)*7) * clamp((limit-y)/size - .7));
       if (!ctx.globalAlpha) return;
       ctx.fillStyle = head ? '#ffffff' : '#c9e8ff';
       ctx.fillText(head ? '*' : pick('..:+*',alpha),x,y);
-      if (head) glow(ctx,x,y,3*size,3*size,'151,213,255',.5);
+      if (head) glow(ctx,x,y,3*size,3*size,'151,213,255',.68);
     }
     const count = max(14, round(.18 * W/dx));
     for (let k=count;k>0;k--) trace(progress-.25*k/count,0,.92*(1-k/count)**1.5);
@@ -173,7 +272,7 @@ const FIRE_BRIGHTNESS = 1;
     for (let j=0;j<h;j++) {
       const v=j/h;
       const drift=v*v*(breeze(x/cols,.09)+.21*perlin(time*1.3,25));
-      ctx.fillStyle = '#da9c46';
+      ctx.fillStyle = lamp ? '#da9c46' : '#596c62';
       ctx.fillText('|',(x+.5+drift)*dx,(y+j+.5)*dy);
     }
     if (mug) vapour(mug.x,mug.y,5.2,.45,'#d7eaff');
@@ -202,6 +301,7 @@ const FIRE_BRIGHTNESS = 1;
     // Двускатная палатка. Конёк уходит влево, вход смотрит на огонь.
     const front = max(4,round(w*.59)), back = w*2-front*2;
     const door = max(3,round(h*.63));
+    tent = {tx,ty,back,front,h};
     flap = {x:tx,y:ty-door+1,h:door};
     for (let j=0;j<=h;j++) {
       const t=j/h, span=round(front*t);
@@ -214,11 +314,11 @@ const FIRE_BRIGHTNESS = 1;
         const inside= i>=0 && j>h-door && x>tx && x<=tx+round((j-h+door)*.47);
         const lit=bell((x-tx)/(.49*w),(y-ty+2)/(.52*h));
         let color=scale(i<0?[68,88,60]:[120,121,59],.7+.35*a+.19*fold);
-        color=blend(color,gold,.67*lit);
+        color=lamp ? blend(color,gold,.67*lit) : blend(scale(color,.58),[38,66,73],.52);
         let ch=seam?(i===2*span?'\\':'/'):pick('::+#%/|\\',a);
         if(seam) color=scale(color,1.48);
         if(frost){ch=pick('*+#%',a);color=scale(snow,.77+.22*a)}
-        if(inside){ch=pick('#%@@',a);color=[255,218,122]}
+        if(inside){ch=pick('#%@@',a);color=lamp ? [255,218,122] : [5,13,22]}
         if(x===tx&&j>h-door) ch=' ';
         draw(x,y,ch,color);
       }
@@ -233,7 +333,7 @@ const FIRE_BRIGHTNESS = 1;
       const a=n(i,11);
       if(abs(i)>door*.45)draw(tx+i,ty+1-round(a*1.3),pick(':+*%',a),scale(snow,.52+.44*a));
     }
-    for(const g of [backdrop,lighting]){
+    if(lamp) for(const g of [backdrop,lighting]){
       glow(g,(tx+1)*dx,(ty-1)*dy,front*dx*1.38,door*dy,'255,150,29',.6);
       glow(g,(tx+3)*dx,(ty+2)*dy,front*dx*1.35,3.8*dy,'255,157,48',.55);
     }
@@ -261,7 +361,7 @@ const FIRE_BRIGHTNESS = 1;
           draw(x+i,y+j+slope*i+kink,ch,cold,warm);
         }
       }
-      const end=x-side*length, ey=y-side*slope*length;
+      const end=x+length, ey=y+slope*length;
       for(let i=-2*r;i<=2*r;i++)for(let j=-r;j<=r;j++){
         const d=hypot(i/(r*1.55),j/r);
         if(d>1.08)continue;
@@ -518,7 +618,7 @@ const FIRE_BRIGHTNESS = 1;
     glow(layer, ox, oy, rx, H * .162, '255,144,38', .68);
     glow(layer, ox, oy + .024 * H, 2 * fireW * dx, .061 * H, '17,6,9', 1);
     // Сохраняем цвет пробелов, чтобы огонь перекрывал знаки пейзажа.
-    const left = round((cx - 1.7 * fireW) * dx), top = round((base - 1.72 * fireH) * dy);
+    const left = round((cx - 2.1 * fireW) * dx), top = round((base - 2.1 * fireH) * dy);
     const paper = buffer(W - 2 * left, round((base + 1) * dy) - top);
     paper.drawImage(still.canvas, -left, -top);
     paper.globalAlpha = .8;
@@ -631,21 +731,21 @@ const FIRE_BRIGHTNESS = 1;
       const c = blend(palette[floor(t)], palette[min(palette.length - 1, floor(t) + 1)], t % 1);
       return rgb(scale(c, pow(FIRE_BRIGHTNESS, .52)));
     });
-    glowWidth = Math.ceil(1.7 * fireW);
+    glowWidth = Math.ceil(2.1 * fireW);
     stride = 2 * glowWidth + 1;
-    heatMap = new Float32Array(stride * Math.ceil(1.72 * fireH));
+    heatMap = new Float32Array(stride * Math.ceil(2.1 * fireH));
     aura = buffer(size * 5, size * 5);
     glow(aura, 2.5 * size, 2.5 * size, 2.5 * size, 2.5 * size, '255,85,5', .127);
   }
 
-  function flames(t, flare) {
+  function flames(t, flare, puff) {
     heatMap.fill(0);
     // Возмущения проходят от основания к кончику. У каждого языка свои
     // скорость потока, длина и изгиб, общий ветер сильнее вверху.
     for (const [x0, lean, h, width, id] of tongues) {
       const height = h * (1 + .21 * wave(t * 2.26, id) + .108 * wave(t * 4.7, id + 23)
-        + flare * .22);
-      const shift = .19 * breeze(.5,.16) + .125 * wave(t * 1.28, 186);
+        + flare * .22 + puff * .46);
+      const shift = puffSide * puff * .43 + .19 * breeze(.5,.16) + .125 * wave(t * 1.28, 186);
       const speed = 4.93 + id * .021;
       for (let j = 0; j <= fireH * height; j++) {
         const y = j / fireH, v = y / height;
@@ -653,7 +753,7 @@ const FIRE_BRIGHTNESS = 1;
         const curl = .174 * sin(flow + id) + .091 * sin(flow * 1.47 + id * 3)
           + .133 * wave(t * 3.17 - y * 3, id + 5);
         const mid = x0 + v * (lean + curl) + y * shift;
-        const radius = width * pow(1 - v, .71) * (1 + (.095 + .21 * v) * sin(flow * 1.38 + id)
+        const radius = width * (1 + .26*puff) * pow(1 - v, .71) * (1 + (.095 + .21 * v) * sin(flow * 1.38 + id)
           + v * .32 * sin(flow * 2.17 + id * 2)) + .028;
         const left = Math.ceil((mid - radius) * fireW);
         const right = floor((mid + radius) * fireW);
@@ -661,7 +761,7 @@ const FIRE_BRIGHTNESS = 1;
           const z = abs(i / fireW - mid) / radius;
           const grain = .043 * sin(i * 3.4 + flow * 1.37 + id) + .066 * (noise(i, j) - .5);
           const power = .07 + (.91 - .41 * v) * (1 - z * z) - .26 * v
-            + grain + .087 * sin(1.65 * flow + i * .53) + flare * .11;
+            + grain + .087 * sin(1.65 * flow + i * .53) + flare * .11 + puff * .17;
           if (power < .038) continue;
           const index = j * stride + i + glowWidth;
           if (power > heatMap[index]) heatMap[index] = power;
@@ -842,8 +942,10 @@ const FIRE_BRIGHTNESS = 1;
     if (time - flashAt > 1.7) flashAt = time + 2.8 + Math.random() * 7;
     const age = time - flashAt;
     const flare = exp(-((age / (age < 0 ? .162 : .48)) ** 2));
-    const sparkWind = breeze(.5,.32);
-    const heat = .804 + .055 * wave(time * 3.54, 6) + .051 * wave(time * 6.47, 2) + .193 * flare;
+    const elapsed = time - puffAt;
+    const puff = (1 - exp(-elapsed * 17)) * exp(-elapsed * elapsed * 1.65);
+    const sparkWind = breeze(.5,.32) + 2.4 * puffSide * puff;
+    const heat = .804 + .055 * wave(time * 3.54, 6) + .051 * wave(time * 6.47, 2) + .193 * flare + .32 * puff;
     ctx.drawImage(still.canvas, 0, 0);
     ctx.globalAlpha = clamp(heat * FIRE_BRIGHTNESS);
     ctx.drawImage(light.layer.canvas, light.x0, light.y0);
@@ -852,10 +954,11 @@ const FIRE_BRIGHTNESS = 1;
     branches(dt);
     details();
     snow(dt, false);
-    flames(time, flare);
-    embers(dt, sparkWind, flare);
+    flames(time, flare, puff);
+    embers(dt, sparkWind, flare + 1.8*puff);
+    squirrel();
     snow(dt, true);
-    if (!reduced.matches) frame = requestAnimationFrame(draw);
+    if (!reduced.matches || time < activeUntil) frame = requestAnimationFrame(draw);
   }
   function resume() {
     cancelAnimationFrame(frame);
